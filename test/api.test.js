@@ -185,3 +185,12 @@ test('TV display: off until created, read-only, no phone numbers, switchable', a
   const page = await fetch(BASE + '/tv/' + key2);
   assert.equal(page.status, 200);
 });
+
+test('site team can switch booking emails off and on; members cannot', async () => {
+  assert.equal((await sub.call('/api/me/notifications', {method: 'POST', body: {bookings: false}})).status, 403);
+  const off = await admin.call('/api/me/notifications', {method: 'POST', body: {bookings: false}});
+  assert.equal(off.status, 200);
+  assert.equal((await admin.call('/api/me')).data.user.notifyBookings, false);
+  await admin.call('/api/me/notifications', {method: 'POST', body: {bookings: true}});
+  assert.equal((await admin.call('/api/me')).data.user.notifyBookings, true);
+});

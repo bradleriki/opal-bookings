@@ -682,7 +682,16 @@ function adminSettings(box, err){
     h('div', {class: 'formrow'}, h('label', {class: 'f'}, 'From', from), h('label', {class: 'f'}, 'To', to),
       h('button', {class: 'primary', type: 'button', onclick: () => { if (from.value && to.value) location.href = `/api/admin/export?from=${from.value}&to=${to.value}`; }}, 'Download CSV')));
   const tv = h('div', {class: 'section'}, h('h3', null, 'TV display'), h('p', {class: 'muted small'}, 'Loading…'));
-  box.append(f, exp, tv);
+  const notifyBox = h('input', {type: 'checkbox', checked: S.me.notifyBookings !== false});
+  notifyBox.addEventListener('change', async () => {
+    err.textContent = '';
+    try { await api('/api/me/notifications', {method: 'POST', body: {bookings: notifyBox.checked}}); S.me.notifyBookings = notifyBox.checked; toast(notifyBox.checked ? 'Booking emails on' : 'Booking emails off'); }
+    catch (x){ err.textContent = x.message; notifyBox.checked = !notifyBox.checked; }
+  });
+  const notes = h('div', {class: 'section'}, h('h3', null, 'My notifications'),
+    h('p', {class: 'muted small'}, 'Site team members get an email whenever a trade books or cancels. Each person chooses for themselves. Holds, closures and changes you make yourself are not emailed.'),
+    h('label', {class: 'check block'}, notifyBox, 'Email me when someone books or cancels'));
+  box.append(notes, f, exp, tv);
   renderTvSection(tv, err);
 }
 async function renderTvSection(sec, err){

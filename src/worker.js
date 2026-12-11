@@ -59,7 +59,7 @@ async function currentUser(req, env){
 }
 function publicUser(u){
   if (!u) return null;
-  return {id: u.id, email: u.email, name: u.name, phone: u.phone, role: u.role, status: u.status, companyId: u.company_id, companyName: u.company_name, companyStatus: u.company_status};
+  return {id: u.id, email: u.email, name: u.name, phone: u.phone, role: u.role, status: u.status, companyId: u.company_id, companyName: u.company_name, companyStatus: u.company_status, notifyBookings: u.notify_bookings !== 0};
 }
 const isActive = u => u && u.status === 'active' && u.company_status === 'approved';
 function requireActive(u){ if (!u) throw new HttpError(401, 'Please sign in.'); if (!isActive(u)) throw new HttpError(403, 'Your account is waiting for site team approval.'); }
@@ -229,6 +229,16 @@ function bookingSummary(b){
   return lines;
 }
 
+/* Site team alert for new bookings and trade cancellations. Goes to every active site team member who
+   has these emails switched on, except the person who made the change. */
+async function notifySiteTeam(env, actor, subject, lines){
+  const rows = (await env.DB.prepare("SELECT email FROM users WHERE role = 'admin' AND status = 'active' AND notify_bookings = 1 AND id != ?").bind(actor.id).all()).results;
+  if (!rows.length) return;
+  await sendEmail(env, rows.map(r => r.email), subject, [...lines, '',
+    'Open the board: ' + (env.APP_URL || ''),
+    'You get these because you are on the Opal Carindale site team. Turn them off in Site team \u203a Settings & export.']);
+}
+
 async function createBooking(req, env, user){
   requireActive(user);
   const input = await body(req);
@@ -275,6 +285,9 @@ async function createBooking(req, env, user){
       'Your booking at Opal Carindale RACF is confirmed.', '', ...bookingSummary(b), '',
       'Running late or not coming? Cancel it in the app so someone else can use the slot.'
     ]);
+    await notifySiteTeam(env, user, `New booking: ${KIND[b.kind]} ${fmtD(b.date)} ${span(b.start, b.end)} \u2013 ${user.company_name}`, [
+      `${user.name} (${user.company_name}${user.phone ? ', ' + user.phone : ''}) has booked:`, '', ...bookingSummary(b)
+    ]);
   }
   return json({ok: true, id: b.id, cancelled: cancelled.length});
 }
@@ -293,6 +306,11 @@ async function cancelBooking(req, env, user, id){
     env.DB.prepare('DELETE FROM slots WHERE booking_id = ?').bind(id)
   ]);
   await audit(env, user.id, 'booking.cancel', {id});
+  if (!isAdmin && row.kind !== 'hold' && row.kind !== 'closure'){
+    await notifySiteTeam(env, user, `Booking cancelled: ${KIND[row.kind]} ${fmtD(row.date)} ${span(row.start, row.end)} \u2013 ${user.company_name}`, [
+      `${user.name} (${user.company_name}) has cancelled this booking, so the slot is free again.` + (reason ? ` Reason: ${reason}` : ''), '', ...bookingSummary(rowToBooking(row))
+    ]);
+  }
   if (row.user_email && row.user_id !== user.id && row.kind !== 'hold' && row.kind !== 'closure'){
     await sendEmail(env, row.user_email, `Booking cancelled: ${KIND[row.kind]} ${fmtD(row.date)} ${span(row.start, row.end)}`, [
       `${user.name} (${user.company_name}) has cancelled this booking.` + (reason ? ` Reason: ${reason}` : ''), '', ...bookingSummary(rowToBooking(row))
@@ -494,6 +512,12 @@ async function route(req, env){
   if (p === '/api/me' && m === 'GET'){
     const [programme, settings] = await Promise.all([getProgramme(env), getSettings(env)]);
     return json({user: publicUser(user), programme, settings, now: brisbaneNow()});
+  }
+  if (p === '/api/me/notifications' && m === 'POST'){
+    requireAdmin(user);
+    const {bookings} = await body(req);
+    await env.DB.prepare('UPDATE users SET notify_bookings = ? WHERE id = ?').bind(bookings ? 1 : 0, user.id).run();
+    return json({ok: true, notifyBookings: !!bookings});
   }
   if (p === '/api/bookings' && m === 'GET') return listBookings(req, env, user);
   if (p === '/api/bookings' && m === 'POST') return createBooking(req, env, user);
